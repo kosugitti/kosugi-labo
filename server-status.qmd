@@ -138,46 +138,73 @@ title: "サーバー稼働状況"
   text-transform: uppercase;
 }
 
-/* CPU ごとの温度と，使用中のコア・スレッド数 */
+/* CPU ごとの計器: 温度のメーターと，コアを1つずつ並べたランプ */
 .cpu-list {
-  border-top: 1px solid var(--bs-border-color);
+  background: #10151f;
+  border-radius: 10px;
   margin-top: 1rem;
-  padding-top: 0.75rem;
+  padding: 0.75rem 0.9rem;
+}
+
+.cpu-row {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
 }
 
 .cpu-row + .cpu-row {
-  margin-top: 0.75rem;
+  border-top: 1px solid #2a3344;
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
 }
 
-.cpu-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: 0.875rem;
+.cpu-gauge {
+  flex: 0 0 96px;
 }
 
-.cpu-temp {
-  font-weight: bold;
-  color: var(--bs-emphasis-color);
-}
-
-.cpu-bar {
-  height: 6px;
-  border-radius: 3px;
-  background: var(--bs-border-color);
-  overflow: hidden;
-  margin: 0.25rem 0;
-}
-
-.cpu-bar span {
+.cpu-gauge svg {
   display: block;
-  height: 100%;
-  background: #344fdc;
+  width: 100%;
+}
+
+.cpu-core-side {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cpu-name {
+  color: #e8edf5;
+  font-size: 0.8rem;
+  font-weight: bold;
+}
+
+.cpu-cells {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 16px));
+  gap: 3px;
+  margin: 0.35rem 0;
+}
+
+.cpu-cell {
+  display: flex;
+  gap: 1px;
+  aspect-ratio: 1;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.cpu-cell span {
+  flex: 1;
+  background: #2a3344;
+}
+
+.cpu-cell span.on {
+  background: #35e08a;
 }
 
 .cpu-use {
-  font-size: 0.75rem;
-  color: var(--bs-secondary-color);
+  color: #a9b4c6;
+  font-size: 0.72rem;
 }
 
 .alive-note {
@@ -205,7 +232,7 @@ title: "サーバー稼働状況"
   <div class="loading">読み込み中...</div>
 </div>
 
-<p class="update-time">「使用中」は，計測した1秒間に半分より多く働いていたコアとスレッドの数です。15分ごとに更新します。</p>
+<p class="update-time">四角1つが1コアで，計測した1秒間に半分より多く働いていたものが光ります。左右に分かれた四角は，1コアで2スレッドを動かせる CPU です。光る位置はコアの番号ではなく，数を表します。15分ごとに更新します。</p>
 
 <div id="update-time" class="update-time"></div>
 
@@ -222,6 +249,45 @@ async function loadServerStatus() {
     document.getElementById('server-dashboard').innerHTML =
       '<div class="loading">サーバー情報を取得できませんでした</div>';
   }
+}
+
+// 温度のメーター: 20度から100度までの半円。85度から上を赤にする
+function tempGauge(temp) {
+  const lo = 20, hi = 100, red = 85;
+  const at = (t, r) => {
+    const a = Math.PI * (1 - (Math.min(hi, Math.max(lo, t)) - lo) / (hi - lo));
+    return [50 + r * Math.cos(a), 50 - r * Math.sin(a)].map(v => v.toFixed(1)).join(' ');
+  };
+  const arc = (from, to, color) =>
+    `<path d="M ${at(from, 42)} A 42 42 0 0 1 ${at(to, 42)}" fill="none" stroke="${color}" stroke-width="6"/>`;
+  let ticks = '';
+  for (let t = lo; t <= hi; t += 10) {
+    ticks += `<path d="M ${at(t, 36)} L ${at(t, 31)}" stroke="#a9b4c6" stroke-width="1"/>`;
+  }
+  const known = temp !== null;
+  const needle = known
+    ? `<path d="M 50 50 L ${at(temp, 33)}" stroke="#ff9f43" stroke-width="2.5" stroke-linecap="round"/><circle cx="50" cy="50" r="4" fill="#ff9f43"/>`
+    : '';
+  return `<svg viewBox="0 0 100 74" role="img" aria-label="CPU温度 ${known ? temp + '度' : '不明'}">
+    ${arc(lo, red, '#3d4a60')}${known ? arc(lo, Math.min(temp, red), '#35a7ff') : ''}${arc(red, hi, '#e5484d')}
+    ${ticks}${needle}
+    <text x="50" y="71" text-anchor="middle" fill="#e8edf5" font-size="17" font-weight="bold">${known ? temp + '°' : '-'}</text>
+  </svg>`;
+}
+
+// コアのランプ: 四角1つが1コア。1コア2スレッドの CPU では，四角の左右が1スレッドずつ
+function coreCells(c) {
+  const perCore = Math.max(1, Math.round(c.threads / c.cores));
+  let extra = Math.max(0, c.used_threads - c.used_cores); // 2本目のスレッドも働いているコアの数
+  let html = '';
+  for (let k = 0; k < c.cores; k++) {
+    let lit = k < c.used_cores ? 1 : 0;
+    while (lit > 0 && lit < perCore && extra > 0) { lit++; extra--; }
+    let halves = '';
+    for (let m = 0; m < perCore; m++) halves += `<span class="${m < lit ? 'on' : ''}"></span>`;
+    html += `<div class="cpu-cell">${halves}</div>`;
+  }
+  return html;
 }
 
 function renderDashboard(data) {
@@ -256,12 +322,12 @@ function renderDashboard(data) {
     const cpus = Array.isArray(server.cpus) ? server.cpus : [];
     const cpuRows = cpus.map((c, i) => `
           <div class="cpu-row">
-            <div class="cpu-head">
-              <span>${cpus.length > 1 ? 'CPU' + (i + 1) : 'CPU'}</span>
-              <span class="cpu-temp">${c.temp === null ? '-' : c.temp + '°'}</span>
+            <div class="cpu-gauge">${tempGauge(c.temp)}</div>
+            <div class="cpu-core-side">
+              <div class="cpu-name">${cpus.length > 1 ? 'CPU' + (i + 1) : 'CPU'}</div>
+              <div class="cpu-cells" aria-hidden="true">${coreCells(c)}</div>
+              <div class="cpu-use">${c.used_cores} / ${c.cores} コア，${c.used_threads} / ${c.threads} スレッド</div>
             </div>
-            <div class="cpu-bar"><span style="width: ${Math.round(100 * c.used_cores / c.cores)}%"></span></div>
-            <div class="cpu-use">使用中 ${c.used_cores} / ${c.cores} コア，${c.used_threads} / ${c.threads} スレッド</div>
           </div>`).join('');
     const cpuList = cpuRows ? `<div class="cpu-list">${cpuRows}</div>` : '';
     // CPU 温度が下の欄に出る機械では，上の欄の CPU 温度を省く
