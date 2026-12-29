@@ -138,6 +138,48 @@ title: "サーバー稼働状況"
   text-transform: uppercase;
 }
 
+/* CPU ごとの温度と，使用中のコア・スレッド数 */
+.cpu-list {
+  border-top: 1px solid var(--bs-border-color);
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+}
+
+.cpu-row + .cpu-row {
+  margin-top: 0.75rem;
+}
+
+.cpu-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.875rem;
+}
+
+.cpu-temp {
+  font-weight: bold;
+  color: var(--bs-emphasis-color);
+}
+
+.cpu-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bs-border-color);
+  overflow: hidden;
+  margin: 0.25rem 0;
+}
+
+.cpu-bar span {
+  display: block;
+  height: 100%;
+  background: #344fdc;
+}
+
+.cpu-use {
+  font-size: 0.75rem;
+  color: var(--bs-secondary-color);
+}
+
 .alive-note {
   text-align: center;
   font-size: 0.875rem;
@@ -162,6 +204,8 @@ title: "サーバー稼働状況"
 <div id="server-dashboard">
   <div class="loading">読み込み中...</div>
 </div>
+
+<p class="update-time">「使用中」は，計測した1秒間に半分より多く働いていたコアとスレッドの数です。15分ごとに更新します。</p>
 
 <div id="update-time" class="update-time"></div>
 
@@ -208,13 +252,29 @@ function renderDashboard(data) {
       backupBadge = `<div class="backup-badge ${b.cls}">${b.text}</div>${t}`;
     }
 
-    const thirdMetric = hasBackup
+    // CPU ごとの値(古い形式の JSON には無いので，無ければ従来の表示のまま)
+    const cpus = Array.isArray(server.cpus) ? server.cpus : [];
+    const cpuRows = cpus.map((c, i) => `
+          <div class="cpu-row">
+            <div class="cpu-head">
+              <span>${cpus.length > 1 ? 'CPU' + (i + 1) : 'CPU'}</span>
+              <span class="cpu-temp">${c.temp === null ? '-' : c.temp + '°'}</span>
+            </div>
+            <div class="cpu-bar"><span style="width: ${Math.round(100 * c.used_cores / c.cores)}%"></span></div>
+            <div class="cpu-use">使用中 ${c.used_cores} / ${c.cores} コア，${c.used_threads} / ${c.threads} スレッド</div>
+          </div>`).join('');
+    const cpuList = cpuRows ? `<div class="cpu-list">${cpuRows}</div>` : '';
+    // CPU 温度が下の欄に出る機械では，上の欄の CPU 温度を省く
+    const isCpuTemp = server.temp_kind === 'cpu' || server.name === 'Raspberry Pi';
+    const hideThird = hasBackup || (isCpuTemp && cpuRows !== '');
+
+    const thirdMetric = hideThird
       ? ''
       : `<div class="metric">
             <div class="metric-value">${server.gpu_temp === '-' ? '-' : server.gpu_temp + '°'}</div>
-            <div class="metric-label">${(server.temp_kind === 'cpu' || server.name === 'Raspberry Pi') ? 'CPU温度' : 'GPU温度'}</div>
+            <div class="metric-label">${isCpuTemp ? 'CPU温度' : 'GPU温度'}</div>
           </div>`;
-    const metricsClass = hasBackup ? 'metrics metrics-2col' : 'metrics';
+    const metricsClass = hideThird ? 'metrics metrics-2col' : 'metrics';
 
     html += `
       <div class="server-card ${isOnline ? '' : 'offline'}">
@@ -236,6 +296,7 @@ function renderDashboard(data) {
           </div>
           ${thirdMetric}
         </div>
+        ${cpuList}
         ${backupBadge}
         ` : '<div class="metrics"><div class="metric"><div class="metric-value">-</div></div></div>'}
       </div>
